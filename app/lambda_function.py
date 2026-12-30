@@ -10,6 +10,10 @@ import os
 from scipy.spatial import cKDTree
 from scipy.interpolate import griddata # <--- Movido aquí arriba (Buena práctica)
 import gzip
+try:
+    from app.una_por_celda import una_por_celda
+except ImportError:
+    from una_por_celda import una_por_celda
 
 # --- 1. CONFIGURACIÓN Y RUTAS ---
 BASE_PATH = os.environ.get('LAMBDA_TASK_ROOT', '/var/task')
@@ -480,6 +484,8 @@ def lambda_handler(event, context):
                 return None
 
             parsed.append({
+                'id': s.get('station_id'),
+                'estado': s.get('reading_status'),
                 'name': s.get('station_name', 'Unknown'),
                 'lat': float(s.get('latitude')) if s.get('latitude') else None,
                 'lon': float(s.get('longitude')) if s.get('longitude') else None,
@@ -506,6 +512,14 @@ def lambda_handler(event, context):
         
         if 'wdr' not in stations_df.columns:
             stations_df['wdr'] = 90.0
+
+        # Una estación por celda: la oficial manda; entre dos SMAA, la de mejor tendencia.
+        # Va antes de la malla para que la que sale tampoco entre a la calibración ni al clima.
+        if parsed:
+            with open(f"{BASE_PATH}/app/geograficos/malla_valle_mexico_final.geojson") as f:
+                malla = [x['geometry']['coordinates'] for x in json.load(f)['features']]
+            parsed = una_por_celda(parsed, [c[1] for c in malla], [c[0] for c in malla], requests.get)
+            stations_df = pd.DataFrame(parsed, columns=list(stations_df.columns)).dropna(subset=['lat', 'lon'])
 
         # Procesamiento de Malla y Predicción
         grid_df = prepare_grid_features(stations_df)
